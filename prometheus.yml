@@ -1,0 +1,5 @@
+global:
+  scrape_interval: 15s
+
+# Alloy pushes metrics here via remote_write - no scrape_configs needed
+# for the Spring Boot app itself, since Alloy already pulled them via OTLP.

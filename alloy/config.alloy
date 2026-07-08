@@ -1,0 +1,67 @@
+// ---------------------------------------------------------------------------
+// Grafana Alloy pipeline: Spring Boot (OTLP) -> Alloy -> Prometheus / GCO
+// ---------------------------------------------------------------------------
+
+// 1. Receive OTLP metrics + traces pushed from the Spring Boot app
+otelcol.receiver.otlp "spring_app" {
+	grpc {
+		endpoint = "0.0.0.0:4317"
+	}
+	http {
+		endpoint = "0.0.0.0:4318"
+	}
+
+	output {
+		metrics = [otelcol.processor.batch.default.input]
+		traces  = [otelcol.processor.batch.default.input]
+	}
+}
+
+// 2. Batch before export - fewer, larger requests downstream
+otelcol.processor.batch "default" {
+	timeout         = "10s"
+	send_batch_size = 1000
+
+	output {
+		metrics = [otelcol.exporter.prometheus.default.input]
+		traces  = [otelcol.exporter.debug.traces_out.input]
+	}
+}
+
+// Traces are just logged to Alloy's own debug output in this minimal demo -
+// swap this for otelcol.exporter.otlp pointed at Tempo, or
+// otelcol.exporter.googlecloud for Cloud Trace, once you extend the stack.
+otelcol.exporter.debug "traces_out" {
+	verbosity = "basic"
+}
+
+// 3a. LOCAL TESTING PATH: convert OTLP metrics -> Prometheus format,
+//     then remote_write to the local Prometheus container defined in
+//     docker-compose.yml. This is what runs by default so you can see
+//     data flowing end to end before touching real GCP credentials.
+otelcol.exporter.prometheus "default" {
+	forward_to = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+	endpoint {
+		url = "http://prometheus:9090/api/v1/write"
+	}
+}
+
+// 3b. PRODUCTION PATH (disabled by default): send straight to Google
+//     Cloud Observability. To enable:
+//       1. Run Alloy with --feature.community-components.enabled
+//       2. Mount a GCP service account key and set
+//          GOOGLE_APPLICATION_CREDENTIALS in the container environment
+//       3. Uncomment this block AND add its input to the batch
+//          processor's metrics output list above
+//
+// otelcol.exporter.googlecloud "gco" {
+// 	project = sys.env("GCP_PROJECT_ID")
+// }
+
+// Expose Alloy's own health/debug UI
+logging {
+	level = "info"
+}

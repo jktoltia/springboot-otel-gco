@@ -1,0 +1,77 @@
+version: "3.8"
+
+services:
+
+  # ---------------------------------------------------------------------
+  # 1. Spring Boot demo app - instrumented with Micrometer's OTLP registry.
+  #    Pushes metrics + traces to Alloy over OTLP every 15s.
+  # ---------------------------------------------------------------------
+  demo-app:
+    build: ./spring-app
+    container_name: demo-app
+    depends_on:
+      - alloy
+    ports:
+      - "8080:8080"
+
+  # ---------------------------------------------------------------------
+  # 2. Grafana Alloy - receives OTLP, converts to Prometheus format,
+  #    remote_writes to local Prometheus. Swap in otelcol.exporter.googlecloud
+  #    (see alloy/config.alloy) to send straight to GCO instead/as well.
+  # ---------------------------------------------------------------------
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy
+      # Uncomment to mount a real GCP service account key for the
+      # production path described in config.alloy:
+      # - ./gcp-key.json:/etc/alloy/gcp-key.json:ro
+    environment:
+      GCP_PROJECT_ID: "your-gcp-project-id"
+      # GOOGLE_APPLICATION_CREDENTIALS: /etc/alloy/gcp-key.json
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --stability.level=experimental
+      # - --feature.community-components.enabled   # required for otelcol.exporter.googlecloud
+    ports:
+      - "4317:4317"   # OTLP gRPC (Spring Boot -> Alloy)
+      - "4318:4318"   # OTLP HTTP
+      - "12345:12345" # Alloy UI - visualize the pipeline graph
+
+  # ---------------------------------------------------------------------
+  # 3. Local Prometheus - stands in for GCO during local development so
+  #    you can see the pipeline working before wiring real GCP credentials.
+  # ---------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--web.enable-remote-write-receiver"
+    ports:
+      - "9090:9090"
+
+  # ---------------------------------------------------------------------
+  # 4. Grafana - pre-provisioned dashboard reading from local Prometheus.
+  #    In production, add a second datasource pointed at Cloud Monitoring
+  #    and repoint (or duplicate) the dashboard - see README.
+  # ---------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+    ports:
+      - "3000:3000"

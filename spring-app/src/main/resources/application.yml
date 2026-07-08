@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: demo-otel-app
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, prometheus
+  endpoint:
+    health:
+      show-details: always
+
+  tracing:
+    sampling:
+      probability: 1.0
+
+  # Push metrics and traces via OTLP to Grafana Alloy every 15s
+  otlp:
+    metrics:
+      export:
+        enabled: true
+        url: http://alloy:4318/v1/metrics
+        step: 15s
+        resource-attributes:
+          service.name: demo-otel-app
+          service.namespace: springboot-demo
+    tracing:
+      endpoint: http://alloy:4318/v1/traces
+
+logging:
+  level:
+    io.opentelemetry: INFO
